@@ -1,4 +1,5 @@
 import Cocoa
+import Carbon
 import CoreGraphics
 import LangSwitchCore
 
@@ -19,10 +20,12 @@ enum CapsLockTapError: LocalizedError {
 /// Captures only key-down/key-up events, forwards every key except F18 unchanged,
 /// and delegates reversible Caps Lock remapping to HIDMappingManager.
 final class CapsLockTap {
-    private let f18VirtualKeyCode: Int64 = 79
+    private static let hotKeyID = EventHotKeyID(signature: 0x4C6E5377, id: 1) // LnSw
     private let mappingManager = HIDMappingManager()
 
     private var eventTap: CFMachPort?
+    private var hotKey: EventHotKeyRef?
+    private var hotKeyHandler: EventHandlerRef?
     private var runLoopSource: CFRunLoopSource?
     private var healthTimer: Timer?
     private var wakeObserver: NSObjectProtocol?
@@ -30,6 +33,7 @@ final class CapsLockTap {
     var onTap: (() -> Void)?
     var onFailure: ((Error) -> Void)?
     var isRunning: Bool { eventTap != nil }
+    var hasHotKeyFallback: Bool { hotKey != nil }
 
     func start() throws {
         guard eventTap == nil else { return }
@@ -65,6 +69,7 @@ final class CapsLockTap {
             // that macOS granted the ability to receive the remapped F18 events.
             try mappingManager.activate()
             CGEvent.tapEnable(tap: tap, enable: true)
+            installHotKeyFallback()
             startWakeObserver()
             healthTimer = Timer.scheduledTimer(
                 withTimeInterval: 2,
@@ -88,6 +93,7 @@ final class CapsLockTap {
     }
 
     private func removeEventTap() {
+        removeHotKeyFallback()
         stopWakeObserver()
         healthTimer?.invalidate()
         healthTimer = nil
@@ -99,6 +105,46 @@ final class CapsLockTap {
         }
         eventTap = nil
         runLoopSource = nil
+    }
+
+    /// The HID tap normally consumes F18 before macOS dispatches hot keys.
+    /// During Secure Input the tap sees nothing, but macOS can still deliver
+    /// the registered F18 shortcut. Keep it registered across both states so
+    /// the first press works without polling or racing a change of focus.
+    private func installHotKeyFallback() {
+        let target = GetApplicationEventTarget()
+        var spec = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        let status = InstallEventHandler(target, { _, event, context in
+            guard let event, let context else { return OSStatus(eventNotHandledErr) }
+            var id = EventHotKeyID()
+            guard GetEventParameter(
+                event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                nil, MemoryLayout<EventHotKeyID>.size, nil, &id
+            ) == noErr, id.signature == CapsLockTap.hotKeyID.signature, id.id == CapsLockTap.hotKeyID.id
+            else { return OSStatus(eventNotHandledErr) }
+
+            let owner = Unmanaged<CapsLockTap>.fromOpaque(context).takeUnretainedValue()
+            owner.onTap?()
+            return noErr
+        }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &hotKeyHandler)
+        guard status == noErr else { return }
+
+        // A conflicting shortcut must not disable the existing event tap.
+        if RegisterEventHotKey(
+            UInt32(kVK_F18), 0, Self.hotKeyID, target, UInt32(kEventHotKeyExclusive), &hotKey
+        ) != noErr {
+            removeHotKeyFallback()
+        }
+    }
+
+    private func removeHotKeyFallback() {
+        if let hotKey { UnregisterEventHotKey(hotKey) }
+        if let hotKeyHandler { RemoveEventHandler(hotKeyHandler) }
+        hotKey = nil
+        hotKeyHandler = nil
     }
 
     private func startWakeObserver() {
@@ -144,7 +190,7 @@ final class CapsLockTap {
             return Unmanaged.passUnretained(event)
         }
 
-        guard event.getIntegerValueField(.keyboardEventKeycode) == f18VirtualKeyCode else {
+        guard event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_F18) else {
             return Unmanaged.passUnretained(event)
         }
 

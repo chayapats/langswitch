@@ -7,6 +7,30 @@ Built on [CapsLangSwitcher](https://github.com/Gamezxz/CapsLangSwitcher) by Game
 (MIT), starting from upstream commit `34c5ef2`, then hardened and extended
 (custom language indicator, macOS 27 per-device HID mappings, no auto-updater).
 
+## Secure Input
+
+Caps Lock still maps to F18. Normally the event tap consumes F18 before macOS
+dispatches shortcuts. LangSwitch also registers plain F18 as a system hot key.
+When Secure Input suspends the tap, the shortcut can still trigger the same
+language switch. It receives only the registered shortcut and leaves Secure
+Input enabled. No extra permissions or changes to system shortcuts are needed.
+
+Tap Caps Lock without modifiers. Some password fields restrict the available
+layouts. If the menu shows **F18 fallback unavailable**, check whether another
+app has reserved F18 and restart LangSwitch after resolving the conflict.
+The normal event tap still works when the shortcut is unavailable.
+
+Click the menu bar icon to see the current layout and shortcut status. The
+icon has no hover tooltip, so the status text cannot follow the pointer after
+Secure Input ends. The brief language indicator still appears on a switch.
+
+To verify this on a Mac with two enabled layouts, run
+`swift Tests/Manual/SecureInput.swift` while LangSwitch is running and no
+password field is focused. The test needs permission to post keyboard events.
+It sends synthetic F18 presses, including repeats, before, during and after
+its own short Secure Input session and restores the original layout. When
+Accessibility is available, it also checks for a lingering menu bar tooltip.
+
 ## Language indicator
 
 macOS's built-in near-cursor language indicator (`TSMLanguageIndicatorEnabled`) shows the

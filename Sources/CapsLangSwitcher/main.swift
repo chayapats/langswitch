@@ -82,7 +82,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         buildMenu()
         setRuntimeStatus("Status: Waiting for Accessibility…", isActive: false)
-        updateStatusTitle()
 
         DistributedNotificationCenter.default().addObserver(
             self,
@@ -116,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         do {
             try tap.start()
+            setRuntimeStatus("Status: Active", isActive: true)
             updateStatusTitle()
         } catch {
             setRuntimeStatus("Status: Stopped — see error", isActive: false)
@@ -140,8 +140,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func inputSourceDidChange() {
-        updateStatusTitle()
         guard let source = InputSourceSwitcher.currentSource() else { return }
+        updateStatusTitle(for: source)
         // Defer the HUD off the current turn so a synchronously delivered TIS
         // notification cannot run Accessibility queries inside the event-tap callback.
         DispatchQueue.main.async { [weak self] in
@@ -149,14 +149,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    @objc private func updateStatusTitle() {
-        guard let source = InputSourceSwitcher.currentSource() else { return }
-        let sourceName = InputSourceSwitcher.localizedName(source)
-        if tap.isRunning {
-            setRuntimeStatus("Status: Active — \(sourceName)", isActive: true)
+    private func updateStatusTitle(for source: TISInputSource? = InputSourceSwitcher.currentSource()) {
+        guard tap.isRunning, let source else { return }
+        let status: String
+        if !tap.hasHotKeyFallback {
+            status = "F18 fallback unavailable"
+        } else if IsSecureEventInputEnabled() {
+            status = "Secure Input · F18 shortcut"
         } else {
-            statusItem.button?.toolTip = "LangSwitch — Waiting for Accessibility"
+            status = "Active"
         }
+        // Keep changing status text inside the menu. Updating the button's tooltip
+        // can leave an AppKit help tag following the pointer after Secure Input ends.
+        runtimeStatusItem?.title = "Status: \(status) — \(InputSourceSwitcher.localizedName(source))"
     }
 
     private func buildMenu() {
@@ -213,12 +218,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let icon = NSImage(systemSymbolName: symbolName, accessibilityDescription: "LangSwitch")
         icon?.isTemplate = true
         statusItem.button?.image = icon
-        statusItem.button?.toolTip = isActive
-            ? title.replacingOccurrences(of: "Status: ", with: "LangSwitch — ")
-            : "LangSwitch — Waiting for Accessibility"
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        updateStatusTitle()
         updateLaunchAtLoginItem()
     }
 
